@@ -1,0 +1,61 @@
+name: Windows RDP
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    # Timeout diset 24 jam (1440 menit).
+    # INGAT: GitHub Runner Public (gratis) akan tetap mati otomatis setelah 6 jam.
+    timeout-minutes: 1440
+
+    steps:
+    # 1. Install Tailscale Manual (Solusi untuk error "Support Linux Only")
+    - name: Install Tailscale on Windows
+      env:
+        TAILSCALE_AUTH_KEY: ${{ secrets.TAILSCALE_AUTH_KEY }}
+      run: |
+        Write-Host "Downloading Tailscale..."
+        Invoke-WebRequest -Uri https://pkgs.tailscale.com/stable/tailscale-setup-latest.exe -OutFile tailscale-setup.exe
+
+        Write-Host "Installing Tailscale..."
+        Start-Process -FilePath "tailscale-setup.exe" -ArgumentList "/quiet", "/norestart" -Wait
+
+        Write-Host "Adding Tailscale to PATH..."
+        $env:Path += ";C:\Program Files\Tailscale"
+        
+        Write-Host "Authenticating Tailscale..."
+        # --unattended penting agar tidak log out saat sesi RDP aktif/non-aktif
+        tailscale up --authkey $Env:TAILSCALE_AUTH_KEY --hostname "github-runner-windows" --unattended
+
+    # 2. Enable RDP & Set Password
+    - name: Enable RDP and set password
+      run: |
+        # Set password user 'runneradmin'
+        $password = ConvertTo-SecureString "Qwerty23!" -AsPlainText -Force
+        Set-LocalUser -Name "runneradmin" -Password $password
+
+        # Enable Remote Desktop
+        Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -Name "fDenyTSConnections" -Value 0
+        Enable-NetFirewallRule -DisplayGroup "Remote Desktop"
+        Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name "UserAuthentication" -Value 1
+
+    # 3. Tampilkan IP Tailscale
+    - name: Get Tailscale IP
+      run: |
+        # Tambahkan path lagi untuk step ini karena env path di step sebelumnya mungkin reset antar step di Windows
+        $env:Path += ";C:\Program Files\Tailscale"
+        
+        $ip = tailscale ip -4
+        Write-Host "============================================="
+        Write-Host "Tailscale RDP Address: $ip"
+        Write-Host "Username: runneradmin"
+        Write-Host "Password: Qwerty23!"
+        Write-Host "============================================="
+
+    # 4. Loop keep-alive 24 jam
+    - name: Keep Windows session alive
+      run: |
+        Write-Host "RDP siap. Menjaga VM tetap hidup..."
+        Start-Sleep -Seconds 86400
